@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { Config } from "./config.js";
 import { convertMarkdown } from "./converter.js";
-import { buildAuthHeaders, authErrorMessage } from "./auth.js";
+import { buildAuthHeaders, authErrorMessage, installRetryOn429, isConfluenceCloud } from "./auth.js";
 
 export interface PageNode {
   /** Absolute path to the file or folder */
@@ -37,6 +37,8 @@ export class ConfluenceUploader {
       maxRedirects: 0,
       validateStatus: (status) => status < 300,
     });
+
+    installRetryOn429(this.client);
 
     // Intercept auth failures and emit a clear, actionable message
     this.client.interceptors.response.use(undefined, (err) => {
@@ -159,7 +161,7 @@ export class ConfluenceUploader {
       params: {
         title,
         spaceKey: this.config.spaceKey,
-        expand: "version",
+        expand: "version,ancestors",
       },
     });
 
@@ -188,6 +190,9 @@ export class ConfluenceUploader {
       title,
       space: { key: this.config.spaceKey },
       ancestors: [{ id: parentId }],
+      ...(isConfluenceCloud(this.config.baseUrl)
+        ? { metadata: { properties: { editor: { value: "v2" } } } }
+        : {}),
       body: {
         storage: {
           value: body,

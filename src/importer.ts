@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { Config } from "./config.js";
 import { confluenceStorageToMarkdown, collectAttachmentFilenames } from "./confluence-to-markdown.js";
-import { buildAuthHeaders, authErrorMessage } from "./auth.js";
+import { buildAuthHeaders, authErrorMessage, installRetryOn429 } from "./auth.js";
 
 interface ConfluencePage {
   id: string;
@@ -29,6 +29,8 @@ export class ConfluenceImporter {
       maxRedirects: 0,
       validateStatus: (status) => status < 300,
     });
+
+    installRetryOn429(this.client);
 
     this.client.interceptors.response.use(undefined, (err) => {
       const status: number | undefined = err?.response?.status;
@@ -145,8 +147,13 @@ export class ConfluenceImporter {
 
     for (const attachment of toDownload) {
       const destPath = path.join(assetsDir, attachment.title);
-      const response = await this.client.get(attachment.downloadUrl, {
+      const contextPath = this.apiBase.replace(/\/rest\/api$/, "");
+      const url = attachment.downloadUrl.startsWith(contextPath + "/")
+        ? attachment.downloadUrl
+        : `${contextPath}${attachment.downloadUrl}`;
+      const response = await this.client.get(url, {
         responseType: "arraybuffer",
+        maxRedirects: 5,
       });
       fs.writeFileSync(destPath, Buffer.from(response.data as ArrayBuffer));
       console.log(`  Downloaded asset: ${destPath}`);

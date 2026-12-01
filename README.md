@@ -162,6 +162,16 @@ The standard setup for Atlassian-hosted Confluence (`*.atlassian.net`).
 
 Generate an API token at: **Atlassian Account Settings → Security → API tokens**
 
+**Scoped API tokens** ("Create API token with scopes") are rejected by `*.atlassian.net` with a 401. Send them through the Atlassian API gateway instead, still with `basic` auth:
+
+```json
+"baseUrl": "https://api.atlassian.com/ex/confluence/<cloudId>"
+```
+
+Get `cloudId` from `https://yourorg.atlassian.net/_edge/tenant_info`. Pick the Confluence app and these classic scopes: `read:confluence-space.summary`, `read:confluence-content.summary`, `read:confluence-content.all`, `write:confluence-content`, `write:confluence-file`, `readonly:content.attachment:confluence`, `write:confluence-props`.
+
+Requests that hit Confluence Cloud rate limits (HTTP 429) are retried, honouring `Retry-After`.
+
 ---
 
 ### Self-hosted Confluence — Personal Access Token (recommended)
