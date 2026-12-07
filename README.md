@@ -6,7 +6,7 @@ Convert a folder of markdown files to Confluence Storage Format and publish them
 
 - Mirrors your folder structure as a Confluence page hierarchy
 - Converts markdown to Confluence Storage Format (headings, bold/italic, code blocks with language, tables, links, images, blockquotes, lists, strikethrough)
-- Upserts pages — creates new ones, updates existing ones by title
+- Upserts pages — creates new ones, updates existing ones by title (only under the parent page; a title used elsewhere in the space stops the publish before any write)
 - Supports frontmatter `title` field to override the page title
 - `index.md` inside a folder becomes that folder's page content
 - Auto-detects the Confluence REST API base path (`/wiki/rest/api` or `/rest/api`)
