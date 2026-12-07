@@ -17,6 +17,13 @@ export interface PageNode {
   markdownFile?: string;
 }
 
+class TitleConflictError extends Error {
+  constructor(title: string, page: ConfluencePageResult) {
+    const location = (page.ancestors ?? []).map((a) => a.title ?? a.id).join(" > ");
+    super(`"${title}" already exists outside the parent page: page ID ${page.id}, under ${location || "the space root"}`);
+  }
+}
+
 const CANDIDATE_API_PATHS = ["/wiki/rest/api", "/rest/api"];
 
 export class ConfluenceUploader {
@@ -85,8 +92,52 @@ export class ConfluenceUploader {
       return;
     }
 
+    // Check every title before the first write, so a conflict never leaves a
+    // half-published tree.
+    await this.checkTitleConflicts(tree, dryRun);
+
     for (const node of tree) {
       await this.publishNode(node, this.config.parentPageId, dryRun);
+    }
+  }
+
+  private async checkTitleConflicts(tree: PageNode[], dryRun: boolean): Promise<void> {
+    const conflicts: string[] = [];
+    const seen = new Map<string, string>();
+
+    const visit = async (node: PageNode): Promise<void> => {
+      const title = node.markdownFile
+        ? convertMarkdown(fs.readFileSync(node.markdownFile, "utf-8"), node.title).title
+        : node.title;
+      const source = node.markdownFile ?? node.fsPath;
+      const key = title.toLowerCase();
+      const other = seen.get(key);
+
+      if (other) {
+        conflicts.push(`"${title}" is used by both ${other} and ${source}`);
+      } else {
+        seen.set(key, source);
+        if (!dryRun) {
+          try {
+            await this.findPage(title);
+          } catch (err) {
+            if (!(err instanceof TitleConflictError)) throw err;
+            conflicts.push(`${err.message} (from ${source})`);
+          }
+        }
+      }
+
+      for (const child of node.children) await visit(child);
+    };
+
+    for (const node of tree) await visit(node);
+
+    if (conflicts.length > 0) {
+      throw new Error(
+        `Page titles must be unique in a Confluence space. Nothing was published.\n` +
+          conflicts.map((c) => `  - ${c}`).join("\n") +
+          `\nChange the title in the frontmatter, or move the existing page under the parent page.`
+      );
     }
   }
 
@@ -143,7 +194,7 @@ export class ConfluenceUploader {
     body: string,
     parentId: string
   ): Promise<string> {
-    const existing = await this.findPage(title, parentId);
+    const existing = await this.findPage(title);
 
     if (existing) {
       await this.updatePage(existing.id, title, body, existing.version);
@@ -153,9 +204,13 @@ export class ConfluenceUploader {
     return this.createPage(title, body, parentId);
   }
 
+  /**
+   * Finds the page with this title under the configured parent page. Throws if
+   * the title belongs to a page elsewhere in the space: that page is not ours,
+   * so we must never update it.
+   */
   private async findPage(
-    title: string,
-    parentId: string
+    title: string
   ): Promise<{ id: string; version: number } | null> {
     const response = await this.client.get(`${this.apiBase}/content`, {
       params: {
@@ -166,15 +221,17 @@ export class ConfluenceUploader {
     });
 
     const results: ConfluencePageResult[] = response.data?.results ?? [];
-    const match = results.find((r) => r.ancestors?.some((a) => a.id === parentId));
+    const rootId = String(this.config.parentPageId);
+    const match = results.find(
+      (r) => r.id === rootId || r.ancestors?.some((a) => a.id === rootId)
+    );
 
     if (match) {
       return { id: match.id, version: match.version.number };
     }
 
-    // Fall back to title-only match within the space if no ancestor match
-    if (results.length === 1) {
-      return { id: results[0].id, version: results[0].version.number };
+    if (results.length > 0) {
+      throw new TitleConflictError(title, results[0]);
     }
 
     return null;
@@ -345,5 +402,5 @@ interface ConfluencePageResult {
   id: string;
   title: string;
   version: { number: number };
-  ancestors?: Array<{ id: string }>;
+  ancestors?: Array<{ id: string; title?: string }>;
 }
